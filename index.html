@@ -45,6 +45,10 @@ body {
   cursor: pointer;
 }
 #reset:hover { border-color: var(--accent); color: var(--accent); }
+#mode { position: absolute; z-index: 1; top: 16px; right: 16px; display: flex; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+#mode button { padding: 9px 16px; border: 0; border-radius: 5px; background: none; color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+#mode button:hover { color: var(--accent); }
+#mode button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 
 .panel {
   display: grid;
@@ -87,7 +91,7 @@ h2 { font-size: 22px; line-height: 1.2; }
 .body [data-part="legL"] { grid-area: ll; }
 .body [data-part^="leg"] { padding-top: calc(var(--u) * .8); background: linear-gradient(var(--shorts) 36%, var(--shirt) 36% 41%, var(--skin) 41%); }
 
-.joint { display: grid; gap: 14px; align-content: start; min-height: 230px; }
+.joint { display: grid; gap: 14px; align-content: start; min-height: 365px; }
 .joint label { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; }
 .joint output { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
 .joint input {
@@ -100,6 +104,9 @@ h2 { font-size: 22px; line-height: 1.2; }
     linear-gradient(var(--line), var(--line)) center / 100% 4px no-repeat;
   cursor: pointer;
 }
+.joint .move { grid-template-columns: 46px 1fr 32px; column-gap: 6px; align-items: center; }
+.joint .move input { grid-area: 1 / 2; }
+.joint .move output { grid-area: 1 / 3; text-align: right; }
 .joint input::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; border: 0; border-radius: 5px; background: var(--accent); }
 .joint input::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 5px; background: var(--accent); }
 .face { display: grid; gap: 10px; }
@@ -114,17 +121,23 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
 @media (max-width: 760px) and (orientation: portrait) {
   :root { --u: 38px; }
   body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .panel { grid-template: auto auto auto / auto minmax(0, 1fr); gap: 12px 16px; padding: 16px; border-left: 0; border-top: 1px solid var(--line); }
+  .panel { grid-template: auto 1fr auto / auto minmax(0, 1fr); gap: 12px 16px; padding: 16px; border-left: 0; border-top: 1px solid var(--line); }
   h1 { display: none; }
-  .joint { gap: 8px; min-height: 255px; }
+  .joint { grid-area: 1 / 2 / 3; gap: 8px; min-height: 306px; }
   .joint label { row-gap: 0; font-size: 14px; }
   .face { grid-column: 1 / -1; gap: 8px; }
-  .help { grid-column: 1 / -1; font-size: 12px; }
+  .help { grid-area: 2 / 1; width: 0; min-width: 100%; font-size: 12px; }
 }
 </style>
 </head>
 <body>
-<main id="stage"><button type="button" id="reset">기본 포즈로</button></main>
+<main id="stage">
+  <button type="button" id="reset">기본 포즈로</button>
+  <div id="mode" role="group" aria-label="부위를 끌 때 동작">
+    <button type="button" data-mode="turn" aria-pressed="true">회전</button>
+    <button type="button" data-mode="move" aria-pressed="false">이동</button>
+  </div>
+</main>
 <aside class="panel">
   <h1>아바타 포즈 잡기</h1>
   <div class="body" role="group" aria-label="부위 선택">
@@ -141,7 +154,7 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
     <div class="shapes" id="eyes" role="group" aria-label="눈 모양"><span>눈</span></div>
     <div class="shapes" id="mouth" role="group" aria-label="입 모양"><span>입</span></div>
   </section>
-  <p class="help">부위를 끌면 관절이 돌아갑니다. ‘전체’를 고르면 캐릭터를 통째로 돌리고 옮깁니다. 빈 곳을 끌면 시점이 돌고, 휠이나 두 손가락으로 확대합니다.</p>
+  <p class="help">부위를 끌면 돌아가고, ‘이동’을 켜면 옮겨집니다. ‘전체’를 고르면 캐릭터를 통째로 돌리고 옮깁니다. 빈 곳을 끌면 시점이 돌고, 휠이나 두 손가락으로 확대합니다.</p>
 </aside>
 
 <!-- three.js r188 (MIT) -->
@@ -4685,14 +4698,16 @@ const limbDials = side => [['앞뒤로 들기', 'x', -1], ['옆으로 들기', '
 const root = new T.Group(); // 원점은 허리. 전체를 눕혀도 제자리에서 돈다.
 root.rotation.order = 'YXZ';
 scene.add(root);
-const whole = { name: '캐릭터 전체', joint: root, dials: [
+const whole = { name: '캐릭터 전체', joint: root, home: v3(), dials: [
   ['좌우로 돌리기', 'y', 1], ['상하로 돌리기', 'x', 1],
   ['앞뒤로 옮기기', 'z', 1, true], ['좌우로 옮기기', 'x', 1, true]] };
 
 const parts = {};
-function addPart(id, name, mesh, parent, pivot, offsetY, order, dials) {
-  const joint = new T.Group();
-  joint.position.set(...pivot);
+const MOVE_LIMIT = 3;
+const moveDials = [['X 좌우', 'x', 1, true], ['Y 상하', 'y', 1, true], ['Z 앞뒤', 'z', 1, true]];
+function addPart(id, name, mesh, parent, pivot, offsetY, order, turnDials) {
+  const joint = new T.Group(), home = v3(...pivot), dials = [...moveDials, ...turnDials];
+  joint.position.copy(home);
   joint.rotation.order = order;
   mesh.position.y = offsetY;
   mesh.castShadow = true;
@@ -4706,7 +4721,7 @@ function addPart(id, name, mesh, parent, pivot, offsetY, order, dials) {
 
   joint.add(mesh, outline);
   parent.add(joint);
-  parts[id] = { id, name, mesh, joint, outline, dials, axis: v3(0, Math.sign(offsetY), 0) };
+  parts[id] = { id, name, mesh, joint, home, outline, dials, axis: v3(0, Math.sign(offsetY), 0) };
   return joint;
 }
 
@@ -4734,7 +4749,7 @@ function poseChanged() {
   meshes.forEach(m => box.expandByObject(m, true));
   root.position.y = -box.min.y;
   root.updateMatrixWorld(true);
-  shadow.position.set(root.position.x, 0, root.position.z);
+  box.getCenter(shadow.position).setY(0);
   syncDials();
   render();
 }
@@ -4756,10 +4771,11 @@ function select(id) {
   else selected.joint.add(pivotDot);
   for (const [label, axis, sign, move] of selected.dials) {
     const row = document.createElement('label');
-    const limit = move ? 3 : selected === whole ? 360 : 180;
+    const limit = move ? MOVE_LIMIT : selected === whole ? 360 : 180;
+    if (move && selected !== whole) row.className = 'move';
     row.innerHTML = `<span>${label}</span><output></output><input type="range" min="${-limit}" max="${limit}" step="${move ? 0.1 : 1}">`;
     row.lastChild.addEventListener('input', e => {
-      if (move) selected.joint.position[axis] = sign * e.target.value;
+      if (move) selected.joint.position[axis] = selected.home[axis] + sign * e.target.value;
       else selected.joint.rotation[axis] = sign * T.MathUtils.degToRad(e.target.value);
       poseChanged();
     });
@@ -4772,16 +4788,19 @@ function select(id) {
 function syncDials() {
   jointPanel.querySelectorAll('label').forEach((row, i) => {
     const [, axis, sign, move] = selected.dials[i];
-    const value = move ? (sign * selected.joint.position[axis]).toFixed(1)
+    const value = move ? (Math.round(sign * (selected.joint.position[axis] - selected.home[axis]) * 10) / 10).toFixed(1)
       : Math.round(sign * T.MathUtils.radToDeg(selected.joint.rotation[axis]));
-    row.children[1].textContent = value + (move ? '스터드' : '°');
+    row.children[1].textContent = value + (!move ? '°' : selected === whole ? '스터드' : '');
     row.children[2].value = value;
   });
 }
 buttons.forEach(b => b.addEventListener('click', () => select(b.dataset.part)));
 
 document.getElementById('reset').addEventListener('click', () => {
-  for (const p of Object.values(parts)) p.joint.rotation.set(0, 0, 0);
+  for (const { joint, home } of Object.values(parts)) {
+    joint.rotation.set(0, 0, 0);
+    joint.position.copy(home);
+  }
   root.rotation.set(0, 0, 0);
   root.position.set(0, 0, 0);
   poseChanged();
@@ -4811,7 +4830,14 @@ function buildShapes(key, list, centerY) {
 buildShapes('eyes', EYES, EYE_Y);
 buildShapes('mouth', MOUTHS, 0.845);
 
-/* ── 끌어서 관절 돌리기 ─────────────────────────── */
+/* ── 끌어서 부위 돌리기·옮기기 ───────────────────── */
+let mode = 'turn';
+const modeButtons = document.querySelectorAll('#mode button');
+modeButtons.forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.mode;
+  modeButtons.forEach(o => o.setAttribute('aria-pressed', o === b));
+}));
+
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 // 같은 자세를 나타내는 두 오일러 값 중 직전 값에 가까운 쪽을 써서 슬라이더가 튀지 않게 한다.
@@ -4857,8 +4883,9 @@ function startDrag(e, hit) {
   const flat = Math.hypot(axis.x, axis.y);
   const away = axis.z < -0.3;
   drag = {
-    id: e.pointerId, part, parentQ, basis, toLocal, axis, away,
+    id: e.pointerId, part, parentQ, basis, toLocal, axis, away, mode,
     startQ: joint.quaternion.clone(),
+    startP: joint.position.clone(),
     from: hit.point.clone(),
     press: new T.Vector2(e.clientX, e.clientY),
     swing: null,
@@ -4875,7 +4902,8 @@ function moveDrag(e) {
   const point = ray.ray.intersectPlane(drag.plane, v3());
   if (!point) return;
   const { part, basis, parentQ } = drag;
-  const d = point.sub(drag.from).applyMatrix4(drag.toLocal).divideScalar(drag.length);
+  const shift = point.sub(drag.from);
+  const d = shift.clone().applyMatrix4(drag.toLocal).divideScalar(drag.length);
   if (drag.swing === null) {
     if (drag.press.distanceTo(new T.Vector2(e.clientX, e.clientY)) < 6) return;
     const { x, y } = drag.reach;
@@ -4883,7 +4911,11 @@ function moveDrag(e) {
   }
   const turn = new T.Quaternion(); // 월드 기준 회전
 
-  if (part.id === 'head') {
+  if (drag.mode === 'move') {
+    const { joint, home } = part;
+    joint.position.copy(shift.applyQuaternion(parentQ.clone().invert()).add(drag.startP))
+      .clamp(home.clone().subScalar(MOVE_LIMIT), home.clone().addScalar(MOVE_LIMIT));
+  } else if (part.id === 'head') {
     // 머리는 잡은 면이 손가락을 따라 돌아간다.
     const up = v3(0, 1, 0).applyQuaternion(parentQ);
     turn.setFromAxisAngle(v3().setFromMatrixColumn(basis, 0), -d.y)
