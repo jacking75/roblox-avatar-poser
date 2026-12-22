@@ -78,6 +78,7 @@ h2 { font-size: 22px; line-height: 1.2; }
 }
 .body button:hover { filter: brightness(.95); }
 .body button[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 1px; z-index: 1; font-weight: 700; }
+.body [data-part="all"] { grid-area: h; justify-self: start; align-self: start; width: var(--u); height: calc(var(--u) * .7); background: var(--line); }
 .body [data-part="head"] { grid-area: h; justify-self: center; width: calc(var(--u) * 1.2); border-radius: 14px 14px 7px 7px; }
 .body [data-part="torso"] { grid-area: t; background: var(--shirt); color: #fff; font-weight: 700; }
 .body [data-part="armR"] { grid-area: ra; }
@@ -115,7 +116,7 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
   body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .panel { grid-template: auto auto auto / auto minmax(0, 1fr); gap: 12px 16px; padding: 16px; border-left: 0; border-top: 1px solid var(--line); }
   h1 { display: none; }
-  .joint { gap: 8px; min-height: 206px; }
+  .joint { gap: 8px; min-height: 255px; }
   .joint label { row-gap: 0; font-size: 14px; }
   .face { grid-column: 1 / -1; gap: 8px; }
   .help { grid-column: 1 / -1; font-size: 12px; }
@@ -127,6 +128,7 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
 <aside class="panel">
   <h1>아바타 포즈 잡기</h1>
   <div class="body" role="group" aria-label="부위 선택">
+    <button type="button" data-part="all">전체</button>
     <button type="button" data-part="head">머리</button>
     <button type="button" data-part="armR">오른팔</button>
     <button type="button" data-part="torso">몸통</button>
@@ -139,7 +141,7 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
     <div class="shapes" id="eyes" role="group" aria-label="눈 모양"><span>눈</span></div>
     <div class="shapes" id="mouth" role="group" aria-label="입 모양"><span>입</span></div>
   </section>
-  <p class="help">부위를 끌면 관절이 돌아갑니다. 빈 곳을 끌면 시점이 돌고, 휠이나 두 손가락으로 확대합니다.</p>
+  <p class="help">부위를 끌면 관절이 돌아갑니다. ‘전체’를 고르면 캐릭터를 통째로 돌리고 옮깁니다. 빈 곳을 끌면 시점이 돌고, 휠이나 두 손가락으로 확대합니다.</p>
 </aside>
 
 <!-- three.js r188 (MIT) -->
@@ -4541,14 +4543,16 @@ sun.shadow.radius = 25;
 sun.shadow.blurSamples = 25;
 const fill = new T.DirectionalLight('#fff4e4', 0.5); // 뒤·옆면의 모서리가 보이게 한다.
 fill.position.set(-8, 3, -6);
-scene.add(sun, fill);
+scene.add(fill);
 
 const floor = new T.Mesh(new T.CircleGeometry(90, 64), new T.MeshLambertMaterial({ color: '#d9d8de' }));
 const shade = new T.Mesh(new T.CircleGeometry(6.5, 64), new T.ShadowMaterial({ color: '#4d4a45', opacity: 0.38 }));
 shade.receiveShadow = true;
 shade.position.y = 0.005;
 floor.rotation.x = shade.rotation.x = -Math.PI / 2;
-scene.add(floor, shade);
+const shadow = new T.Group(); // 캐릭터를 따라다녀서 어디로 옮겨도 그림자가 잘리지 않게 한다.
+shadow.add(sun, sun.target, shade);
+scene.add(floor, shadow);
 
 /* ── 아바타 (1단위 = 1스터드, 정면 +Z, 캐릭터의 왼쪽 +X) ── */
 const SKIN = '#e3e3ec', SHIRT = '#868fce', SHORTS = '#adaebb', INK = '#1f1f1f';
@@ -4678,8 +4682,12 @@ const armMesh = () => boxMesh(1, 2, LIMB_DEPTH, new T.MeshLambertMaterial({ colo
 /* ── 관절 ─────────────────────────────────────── */
 // side: 캐릭터 왼쪽 +1, 오른쪽 -1. 슬라이더의 +가 양쪽 모두 '바깥쪽'이 되게 한다.
 const limbDials = side => [['앞뒤로 들기', 'x', -1], ['옆으로 들기', 'z', side], ['비틀기', 'y', side]];
-const root = new T.Group();
+const root = new T.Group(); // 원점은 허리. 전체를 눕혀도 제자리에서 돈다.
+root.rotation.order = 'YXZ';
 scene.add(root);
+const whole = { name: '캐릭터 전체', joint: root, dials: [
+  ['좌우로 돌리기', 'y', 1], ['상하로 돌리기', 'x', 1],
+  ['앞뒤로 옮기기', 'z', 1, true], ['좌우로 옮기기', 'x', 1, true]] };
 
 const parts = {};
 function addPart(id, name, mesh, parent, pivot, offsetY, order, dials) {
@@ -4702,14 +4710,14 @@ function addPart(id, name, mesh, parent, pivot, offsetY, order, dials) {
   return joint;
 }
 
-const torso = addPart('torso', '몸통', torsoMesh(), root, [0, 2.5, 0], 0.5, 'YXZ',
+const torso = addPart('torso', '몸통', torsoMesh(), root, [0, 0, 0], 0.5, 'YXZ',
   [['앞뒤로 숙이기', 'x', 1], ['옆으로 기울이기', 'z', -1], ['좌우로 돌리기', 'y', 1]]);
 addPart('head', '머리', headMesh(), torso, [0, 1.8, 0], 0.3, 'YXZ',
   [['끄덕이기', 'x', 1], ['갸웃하기', 'z', -1], ['좌우로 돌리기', 'y', 1]]);
 addPart('armR', '오른팔', armMesh(), torso, [-1.5, 1, 0], -0.5, 'XZY', limbDials(-1));
 addPart('armL', '왼팔', armMesh(), torso, [1.5, 1, 0], -0.5, 'XZY', limbDials(1));
-addPart('legR', '오른 다리', legMesh(), root, [-0.5, 1.5, 0], -0.5, 'XZY', limbDials(-1));
-addPart('legL', '왼 다리', legMesh(), root, [0.5, 1.5, 0], -0.5, 'XZY', limbDials(1));
+addPart('legR', '오른 다리', legMesh(), root, [-0.5, -1, 0], -0.5, 'XZY', limbDials(-1));
+addPart('legL', '왼 다리', legMesh(), root, [0.5, -1, 0], -0.5, 'XZY', limbDials(1));
 const meshes = Object.values(parts).map(p => p.mesh);
 
 const pivotDot = new T.Mesh(new T.SphereGeometry(0.09, 20, 12),
@@ -4726,6 +4734,7 @@ function poseChanged() {
   meshes.forEach(m => box.expandByObject(m, true));
   root.position.y = -box.min.y;
   root.updateMatrixWorld(true);
+  shadow.position.set(root.position.x, 0, root.position.z);
   syncDials();
   render();
 }
@@ -4733,46 +4742,47 @@ function poseChanged() {
 /* ── 부위 선택과 슬라이더 ────────────────────────── */
 const jointPanel = document.getElementById('joint');
 const buttons = document.querySelectorAll('.body button');
-let selected = null;
+let selected = whole;
 
 function select(id) {
-  selected = id ? parts[id] : null;
+  selected = parts[id] ?? whole;
   for (const p of Object.values(parts)) p.outline.visible = p === selected;
   buttons.forEach(b => b.setAttribute('aria-pressed', b.dataset.part === id));
   jointPanel.replaceChildren();
   const title = document.createElement('h2');
-  title.textContent = selected ? selected.name : '움직일 부위를 고르세요';
+  title.textContent = selected.name;
   jointPanel.append(title);
-  pivotDot.removeFromParent();
-  if (selected) {
-    selected.joint.add(pivotDot);
-    for (const [label, axis, sign] of selected.dials) {
-      const row = document.createElement('label');
-      row.innerHTML = `<span>${label}</span><output></output><input type="range" min="-180" max="180" step="1">`;
-      row.lastChild.addEventListener('input', e => {
-        selected.joint.rotation[axis] = sign * T.MathUtils.degToRad(e.target.value);
-        poseChanged();
-      });
-      jointPanel.append(row);
-    }
-    syncDials();
+  if (selected === whole) pivotDot.removeFromParent();
+  else selected.joint.add(pivotDot);
+  for (const [label, axis, sign, move] of selected.dials) {
+    const row = document.createElement('label');
+    row.innerHTML = `<span>${label}</span><output></output><input type="range" ${move ? 'min="-3" max="3" step="0.1"' : 'min="-180" max="180" step="1"'}>`;
+    row.lastChild.addEventListener('input', e => {
+      if (move) selected.joint.position[axis] = sign * e.target.value;
+      else selected.joint.rotation[axis] = sign * T.MathUtils.degToRad(e.target.value);
+      poseChanged();
+    });
+    jointPanel.append(row);
   }
+  syncDials();
   render();
 }
 
 function syncDials() {
-  if (!selected) return;
   jointPanel.querySelectorAll('label').forEach((row, i) => {
-    const [, axis, sign] = selected.dials[i];
-    const deg = Math.round(sign * T.MathUtils.radToDeg(selected.joint.rotation[axis]));
-    row.children[1].textContent = `${deg}°`;
-    row.children[2].value = deg;
+    const [, axis, sign, move] = selected.dials[i];
+    const value = move ? (sign * selected.joint.position[axis]).toFixed(1)
+      : Math.round(sign * T.MathUtils.radToDeg(selected.joint.rotation[axis]));
+    row.children[1].textContent = value + (move ? '스터드' : '°');
+    row.children[2].value = value;
   });
 }
 buttons.forEach(b => b.addEventListener('click', () => select(b.dataset.part)));
 
 document.getElementById('reset').addEventListener('click', () => {
   for (const p of Object.values(parts)) p.joint.rotation.set(0, 0, 0);
+  root.rotation.set(0, 0, 0);
+  root.position.set(0, 0, 0);
   poseChanged();
 });
 
@@ -4916,7 +4926,7 @@ function endDrag(e) {
     orbit.enabled = true;
     canvas.style.cursor = 'grab';
   } else if (!drag && emptyPress && e.type === 'pointerup' && Math.hypot(e.clientX - emptyPress.x, e.clientY - emptyPress.y) < 5) {
-    select(null);
+    select('all');
   }
   emptyPress = null;
 }
@@ -4944,7 +4954,7 @@ camera.position.set(0, 2.75, 14 * Math.max(1, stage.clientHeight / stage.clientW
 orbit.update();
 new ResizeObserver(resize).observe(stage);
 resize();
-select(null);
+select('all');
 poseChanged();
 </script>
 </body>
