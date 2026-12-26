@@ -30,11 +30,15 @@ body {
 }
 #stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 #stage canvas { position: absolute; inset: 0; display: block; touch-action: none; }
-#reset {
+#tools {
   position: absolute;
   z-index: 1;
   top: 16px;
   left: 16px;
+  display: flex;
+  gap: 8px;
+}
+#reset, #model {
   padding: 9px 16px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -44,7 +48,8 @@ body {
   font-weight: 700;
   cursor: pointer;
 }
-#reset:hover { border-color: var(--accent); color: var(--accent); }
+#model { padding-inline: 10px; }
+#reset:hover, #model:hover { border-color: var(--accent); color: var(--accent); }
 #mode { position: absolute; z-index: 1; top: 16px; right: 16px; display: flex; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 #mode button { padding: 9px 16px; border: 0; border-radius: 5px; background: none; color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
 #mode button:hover { color: var(--accent); }
@@ -110,6 +115,10 @@ h2 { font-size: 22px; line-height: 1.2; }
 .joint input::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; border: 0; border-radius: 5px; background: var(--accent); }
 .joint input::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 5px; background: var(--accent); }
 .face { display: grid; gap: 10px; }
+#visor { accent-color: var(--accent); }
+.body.cat [data-part="torso"] { background: linear-gradient(#292935 17%, var(--skin) 17%); color: var(--ink); }
+.body.cat [data-part^="arm"] { background: linear-gradient(var(--skin) 65%, #292935 65%); }
+.body.cat [data-part^="leg"] { background: var(--skin); }
 .shapes { display: grid; grid-template-columns: 24px repeat(6, minmax(0, 1fr)); gap: 5px; align-items: center; }
 .shapes button { padding: 0; border: 0; border-radius: 5px; background: #e3e3ec; cursor: pointer; }
 .shapes button:hover { filter: brightness(.95); }
@@ -121,18 +130,34 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
 @media (max-width: 760px) and (orientation: portrait) {
   :root { --u: 38px; }
   body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .panel { grid-template: auto 1fr auto / auto minmax(0, 1fr); gap: 12px 16px; padding: 16px; border-left: 0; border-top: 1px solid var(--line); }
+  .panel { grid-template: auto 1fr auto / auto minmax(0, 1fr); max-height: 56vh; gap: 12px 16px; padding: 16px; border-left: 0; border-top: 1px solid var(--line); }
   h1 { display: none; }
   .joint { grid-area: 1 / 2 / 3; gap: 8px; min-height: 306px; }
   .joint label { row-gap: 0; font-size: 14px; }
   .face { grid-column: 1 / -1; gap: 8px; }
   .help { grid-area: 2 / 1; width: 0; min-width: 100%; font-size: 12px; }
 }
+@media (max-width: 360px) and (orientation: portrait) {
+  :root { --u: 31px; }
+  .panel { gap: 10px; padding: 10px; }
+  .joint .move { grid-template-columns: 42px 1fr 26px; column-gap: 3px; }
+}
+@media (max-width: 420px), (max-width: 690px) and (orientation: landscape) {
+  #tools { top: 8px; left: 8px; gap: 4px; }
+  #mode { top: 8px; right: 8px; }
+  #reset, #model, #mode button { padding: 8px; font-size: 13px; }
+}
 </style>
 </head>
 <body>
 <main id="stage">
-  <button type="button" id="reset">기본 포즈로</button>
+  <div id="tools">
+    <select id="model" aria-label="아바타 모델">
+      <option value="classic">기본 모델</option>
+      <option value="cat">화이트 캣</option>
+    </select>
+    <button type="button" id="reset">기본 포즈로</button>
+  </div>
   <div id="mode" role="group" aria-label="부위를 끌 때 동작">
     <button type="button" data-mode="turn" aria-pressed="true">회전</button>
     <button type="button" data-mode="move" aria-pressed="false">이동</button>
@@ -151,6 +176,7 @@ button:focus-visible, .shapes button:focus-visible, .body button:focus-visible, 
   </div>
   <section class="joint" id="joint" aria-live="off"></section>
   <section class="face" aria-label="표정">
+    <label hidden><input type="checkbox" id="visor" checked> 바이저 착용</label>
     <div class="shapes" id="eyes" role="group" aria-label="눈 모양"><span>눈</span></div>
     <div class="shapes" id="mouth" role="group" aria-label="입 모양"><span>입</span></div>
   </section>
@@ -4692,6 +4718,295 @@ function legMesh() {
 }
 const armMesh = () => boxMesh(1, 2, LIMB_DEPTH, new T.MeshLambertMaterial({ color: SKIN }));
 
+/* ── 화이트 캣 ────────────────────────────────── */
+function createWhiteCat() {
+  const material = color => new T.MeshLambertMaterial({ color });
+  const white = material('#f4f4fb'), pearl = material('#e0e1ef'), silver = material('#bbbed1');
+  const ink = material('#22222c'), cloth = material('#30303d');
+  const head = headMesh();
+  const visor = new T.Group();
+  // 앞면의 털무늬는 캔버스에 좌우 대칭으로 그린다.
+  function furPanel(side = 0) {
+    const leg = side !== 0;
+    const map = canvasTexture(512, leg ? 1024 : 512, g => {
+      g.fillStyle = '#f4f4fb';
+      g.fillRect(0, 0, 512, g.canvas.height);
+      g.scale(2, 2);
+      g.translate(128, 0);
+      g.strokeStyle = '#e0e1eb';
+      g.lineWidth = leg ? 4 : 2.8;
+      g.lineJoin = g.lineCap = 'round';
+      const fur = new Path2D(leg ?
+        'M-132 137 Q-74 140 -62 127 L-81 112 Q5 114 30 45 L-2 39 L16 15 L-4 -3 M-132 231 L-105 192 L-55 231 L-7 177 L38 235 L69 197 L97 232 L132 210' :
+        'M81 0 L105 37 L82 42 Q99 81 86 124 Q59 120 42 105 Q34 140 0 154 M0 92 Q24 87 39 60 L40 80 L60 42 M58 115 Q60 135 74 151 L60 169 L72 176 L59 201 L78 200 Q75 226 50 244 L65 251 L48 264 M39 177 L28 188 L36 200 M109 162 L96 184 L108 182 L91 214');
+      if (leg) {
+        g.scale(side, 1);
+        g.stroke(fur);
+        g.scale(side, 1);
+      } else {
+        g.stroke(fur);
+        g.scale(-1, 1);
+        g.stroke(fur);
+        g.scale(-1, 1);
+      }
+      if (leg) {
+        g.strokeStyle = '#cdd0dd';
+        for (const x of [-93, -34, 34, 93]) {
+          const h = Math.abs(x) > 50 ? 37 : 59;
+          line(g, 5, () => {
+            g.moveTo(x - 32, 515);
+            g.bezierCurveTo(x - 29, 512 - h * 1.35, x + 29, 512 - h * 1.35, x + 32, 515);
+            g.moveTo(x, 515); g.lineTo(x - 3, 512 - h / 2);
+          });
+        }
+      }
+    });
+    const front = new T.MeshLambertMaterial({ map });
+    return boxMesh(leg ? 1 : 2, 2, leg ? LIMB_DEPTH : 1, [white, white, white, white, front, white]);
+  }
+  const torso = furPanel();
+  const model = { head, torso };
+
+  function put(parent, mesh, x, y, z) {
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+  function ovalMesh(parent, mat, x, y, z, rx, ry, rz) {
+    const mesh = put(parent, new T.Mesh(new T.SphereGeometry(1, 24, 16), mat), x, y, z);
+    mesh.scale.set(rx, ry, rz);
+    return mesh;
+  }
+
+  // 각 높이의 단면을 이어 귀, 옷자락처럼 폭과 중심이 달라지는 입체를 만든다.
+  function surface(parent, mat, segments, rows, point) {
+    const profile = Array.from({ length: rows + 1 }, (_, j) => new T.Vector2(1, j));
+    const geo = new T.LatheGeometry(profile, segments);
+    const pos = geo.attributes.position;
+    for (let i = 0; i <= segments; i++) {
+      const a = (i / segments * 2 - 1) * Math.PI;
+      for (let j = 0; j <= rows; j++) {
+        pos.setXYZ(i * (rows + 1) + j, ...point(Math.sin(a), Math.cos(a), j / rows, a));
+      }
+    }
+    geo.computeVertexNormals();
+    const mesh = new T.Mesh(geo, mat);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  const earShell = new T.MeshLambertMaterial({
+    map: canvasTexture(512, 256, g => {
+      g.fillStyle = '#f8f8ff';
+      g.fillRect(0, 0, 512, 256);
+      const blush = g.createLinearGradient(0, 0, 0, 256);
+      blush.addColorStop(0, '#fff8f3');
+      blush.addColorStop(.22, '#c68d83');
+      blush.addColorStop(.68, '#f2d9d1');
+      blush.addColorStop(1, '#fffaff');
+      g.fillStyle = blush;
+      g.fillRect(217, 0, 78, 256);
+    })
+  });
+  function addEar(half) {
+    // 귀 뿌리에서 끝으로 갈수록 폭이 좁아지는 비대칭 단면. 앞면만 움푹 들어간다.
+    const ear = put(half, new T.Group(), .186, .357, .035);
+    ear.rotation.z = -.705;
+    surface(ear, earShell, 48, 32, (x, z, t) => {
+      const w = (1 - t) ** .5;
+      const hollow = Math.max(0, z) ** 5;
+      return [w * (.137 + .285 * x), .835 * t,
+        w * (.248 * z - .144 * hollow) + .036 * t];
+    });
+
+    // 가느다란 털 다발을 귀의 양쪽 테에서 안쪽으로 포갠다.
+    function tuft(mat, x0, y0, x1, y1, bend, width, depth) {
+      const angle = Math.atan2(x1 - x0, y1 - y0);
+      surface(ear, mat, 12, 16, (x, z, t) => {
+        const r = width * (1 - t) ** .85 * Math.sin(Math.PI * t) ** .45;
+        const u = bend * Math.sin(Math.PI * t) + x * r;
+        return [x0 + (x1 - x0) * t + Math.cos(angle) * u,
+          y0 + (y1 - y0) * t - Math.sin(angle) * u,
+          depth * (1 - .56 * t) + z * r * .85];
+      });
+    }
+    tuft(white, -.024, .025, -.026, .776, -.042, .133, .15);
+    tuft(white, .002, .06, .008, .812, .015, .107, .174);
+    tuft(pearl, .044, .042, -.057, .637, -.016, .068, .166);
+    tuft(white, .226, .026, .118, .686, .071, .119, .119);
+    tuft(white, .179, .07, .097, .641, .046, .079, .155);
+    tuft(white, .128, .075, .07, .625, -.003, .059, .16);
+    tuft(white, .01, .52, .146, .702, .025, .041, .133);
+    tuft(white, -.07, .18, -.064, .72, -.02, .057, .145);
+  }
+
+  function addHeadset(side) {
+    const half = new T.Group();
+    head.add(half);
+    half.scale.x = side;
+    addEar(half);
+
+    ovalMesh(half, white, .619, -.02, 0, .122, .337, .315);
+    ovalMesh(half, white, .737, -.027, 0, .113, .384, .362);
+    ovalMesh(half, pearl, .794, -.027, 0, .124, .314, .302);
+    ovalMesh(half, white, .871, -.027, 0, .065, .247, .236);
+    // 이어컵 옆의 세 갈래 크리스털 날개와 픽셀 장식
+    const wing = put(half, new T.Group(), .739, .32, -.1);
+    wing.rotation.y = -.22;
+    for (const [angle, len, width] of [[0, .96, .31], [-.79, .87, .31], [-1.58, .78, .28]]) {
+      const fin = put(wing, new T.Group(), 0, 0, 0);
+      fin.rotation.x = angle;
+      surface(fin, white, 4, 2, (x, z, t) => {
+        const w = t === .5 ? width : 0;
+        return [w * .18 * x, t === .5 ? width * (1 - .42 * z) : len * t, w * (z - 1) * .52];
+      });
+      for (const [h, d, size] of [[.63, .32, .132], [.84, .23, .091], [.38, .38, .105]]) {
+        put(fin, boxMesh(.042, size, size, white), .008, len * h, -d).rotation.x = Math.PI / 4;
+      }
+    }
+    for (const [y, z] of [[-.2, .29], [-.04, .29], [-.2, .13], [-.02, .09]]) {
+      put(half, boxMesh(.046, .166, .166, white), .951 - z * .14, y, z);
+    }
+  }
+
+  // 렌즈, 코받침, 위아래 테가 같은 곡선을 따라 양쪽 이어컵까지 감긴다.
+  const glass = canvasTexture(512, 256, g => {
+    const gradient = g.createLinearGradient(0, 0, 512, 0);
+    gradient.addColorStop(0, '#c3c2cc');
+    gradient.addColorStop(.35, '#e8e9f4');
+    gradient.addColorStop(.62, '#ededfa');
+    gradient.addColorStop(1, '#cbcbd7');
+    g.fillStyle = gradient;
+    g.fillRect(0, 0, 512, 256);
+    // 고글 양옆과 아래쪽에 희미한 결정 무늬
+    g.strokeStyle = '#aba9bf25';
+    for (let y = 105; y < 280; y += 31) {
+      for (let x = 0; x < 512; x += 47) {
+        if (Math.abs(x - 256) + y < 300) continue;
+        const dx = 16 + 12 * Math.sin(y + x);
+        line(g, 1.4, () => {
+          g.moveTo(x, y); g.lineTo(x + dx, y + 31);
+          g.lineTo(x + 47, y); g.closePath();
+        });
+      }
+    }
+  });
+  const lensAngle = 1.1;
+  function goggleProfile(a) {
+    const s = Math.sin(a);
+    const brow = .273 - .129 * s * s;
+    const nose = .14 * Math.exp(-73 * s * s);
+    const bottom = -.379 + nose + .365 * s ** 6 + .028 * s * s;
+    const notch = .052 * T.MathUtils.smoothstep(Math.abs(s), .692, .77);
+    return [brow, bottom, notch];
+  }
+  function goggleStrip(mat, segments, section, angle = 1.31) {
+    return surface(visor, mat, segments, 112, (x, z, t) => {
+      const a = (2 * t - 1) * angle;
+      const [r, y] = section(-x, z, ...goggleProfile(a));
+      return [Math.sin(a) * r, y, Math.cos(a) * r];
+    });
+  }
+  // 테 뒤의 흰 패드가 관자놀이에서 헤드셋과 맞닿는다.
+  goggleStrip(white, 20, (y, z, top, bottom) =>
+    [.614 + .034 * z, (top + bottom) / 2 + y * (.032 + (top - bottom) / 2)]);
+  const lensHeight = y => .5 + .5 * Math.sign(y) * Math.sqrt(Math.abs(y));
+  const lens = goggleStrip(new T.MeshLambertMaterial({ map: glass }), 32, (y, z, top, bottom, notch) => {
+    return [.657 + .039 * z, bottom + (top - notch - bottom) * lensHeight(y)];
+  }, lensAngle);
+  const uv = lens.geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    const y = Math.sin(uv.getX(i) * 2 * Math.PI);
+    uv.setXY(i, uv.getY(i), lensHeight(y));
+  }
+  goggleStrip(white, 16, (y, z, top) => [.661 + .061 * z, top + .046 + .056 * y]);
+  goggleStrip(material('#b5b3bb'), 10, (y, z, top, bottom, notch) =>
+    [.676 + .019 * z, top - notch + .009 * y], lensAngle);
+  goggleStrip(pearl, 14, (y, z, top, bottom) => [.67 + .032 * z, bottom + .016 * y], lensAngle);
+  const [brow, bottom, notch] = goggleProfile(lensAngle);
+  for (const side of [-1, 1]) {
+    const edge = surface(visor, pearl, 16, 8, (x, z, t) =>
+      [.021 * x, bottom + (brow - notch - bottom) * t, .656 + .046 * z]);
+    edge.rotation.y = side * lensAngle;
+  }
+  // 8방향으로 뻗는 고리. 가장자리에도 두께를 둔다.
+  const glow = new T.MeshBasicMaterial({ color: '#ffffff' });
+  surface(head, glow, 128, 4, (x, z, t, a) => {
+    const ray = Math.pow(.5 + .5 * Math.cos(8 * a + 1.2), 5);
+    const r = t === 0 || t >= .75 ? .41 + .04 * ray : .67 + .5 * ray;
+    return [x * r, 1.39 + (t === .5 || t === .75 ? .024 : -.024), z * r];
+  });
+
+  function addScarfTail(side) {
+    const tail = new T.Group();
+    tail.scale.x = side;
+    torso.add(tail);
+    // 뒤로 부풀었다가 끝에서 다리 쪽으로 돌아오는 S자 자락
+    function edge(t, x, z) {
+      const flare = t * t * (3 - 2 * t);
+      const w = .31 + .37 * flare;
+      return [.35 + 1.22 * flare + w * x,
+        1.34 - 3.38 * t + .35 * x * t ** 3,
+        -.46 - 1.4 * Math.sin(t * 2.34) ** 1.65 - .42 * x * t ** 3 + (.2 + .15 * t) * z];
+    }
+    surface(tail, cloth, 24, 36, (x, z, v) => {
+      const t = 1 - v;
+      const cap = Math.min(1, (v * 14) ** .32, (t * 20) ** .5);
+      return edge(t, x * cap, z * cap);
+    });
+    for (let i = -2; i <= 2; i++) {
+      const x = i * .453, [px, py, pz] = edge(1, x, 0);
+      const drop = put(tail, new T.Group(), px + .21, py - .24, pz + .28);
+      drop.rotation.set(.72, 0, .34 + .55 * x);
+      surface(drop, cloth, 6, 3, (u, v, t) => {
+        const r = t === 0 || t === 1 ? 0 : .082;
+        return [u * r, (t - .5) * .55, v * r];
+      });
+    }
+  }
+  for (const [y, width, height, mat] of [[.94, .85, .31, ink], [1.14, .88, .164, cloth]]) {
+    surface(torso, mat, 48, 16, (x, z, t) => {
+      const a = t * Math.PI * 2, r = width - .2 + .2 * Math.sin(a);
+      // 목도리 앞쪽을 살짝 내려 고글 아래 테와 간격을 둔다.
+      const drape = .157 * (1 - Math.abs(x)) + .067 * Math.max(0, z);
+      return [x * r, y - height * Math.cos(a) - drape, z * r * .92];
+    });
+  }
+
+  function addDagger(arm) {
+    const grip = put(arm, new T.Group(), .43, -.85, .36);
+    grip.rotation.x = 1.08;
+    put(grip, boxMesh(.104, .61, .11, cloth), 0, .35, 0);
+    put(grip, boxMesh(.14, .126, .17, cloth), 0, .68, 0);
+    put(grip, boxMesh(.13, .084, .44, silver), 0, -.056, 0);
+    surface(grip, pearl, 4, 5, (x, z, t) => {
+      const w = Math.min(1, t * 1.6);
+      return [.058 * w * x, -1.34 + t * 1.27, .158 * w * z - .1 * (1 - t) ** 2];
+    });
+    surface(grip, silver, 16, 24, (x, z, t) => {
+      const a = t * 4.5;
+      return [.024 * x, -.24 + (.176 + .024 * z) * Math.cos(a), .09 + (.176 + .024 * z) * Math.sin(a)];
+    });
+  }
+  for (const side of [-1, 1]) {
+    const suffix = side === 1 ? 'L' : 'R';
+    const arm = model['arm' + suffix] = boxMesh(1, 2, LIMB_DEPTH, white);
+    model['leg' + suffix] = furPanel(side);
+    put(arm, boxMesh(1.006, .71, .994, ink), 0, -.647, 0);
+    put(arm, boxMesh(.3, .31, .22, pearl), -side * .35, -.85, .4);
+    if (side === -1) addDagger(arm);
+
+    addHeadset(side);
+    addScarfTail(side);
+  }
+  const faceMaterial = head.material;
+  return { model, setVisor(on) {
+    head.material = on ? white : faceMaterial;
+    if (on) head.add(visor);
+    else visor.removeFromParent();
+  } };
+}
+
 /* ── 관절 ─────────────────────────────────────── */
 // side: 캐릭터 왼쪽 +1, 오른쪽 -1. 슬라이더의 +가 양쪽 모두 '바깥쪽'이 되게 한다.
 const limbDials = side => [['앞뒤로 들기', 'x', -1], ['옆으로 들기', 'z', side], ['비틀기', 'y', side]];
@@ -4711,7 +5026,6 @@ function addPart(id, name, mesh, parent, pivot, offsetY, order, turnDials) {
   joint.rotation.order = order;
   mesh.position.y = offsetY;
   mesh.castShadow = true;
-  mesh.userData.id = id;
 
   const size = new T.Box3().setFromBufferAttribute(mesh.geometry.attributes.position).getSize(v3());
   const outline = new T.Mesh(mesh.geometry, new T.MeshBasicMaterial({ color: '#414b9c', side: T.BackSide }));
@@ -4733,7 +5047,46 @@ addPart('armR', '오른팔', armMesh(), torso, [-1.5, 1, 0], -0.5, 'XZY', limbDi
 addPart('armL', '왼팔', armMesh(), torso, [1.5, 1, 0], -0.5, 'XZY', limbDials(1));
 addPart('legR', '오른 다리', legMesh(), root, [-0.5, -1, 0], -0.5, 'XZY', limbDials(-1));
 addPart('legL', '왼 다리', legMesh(), root, [0.5, -1, 0], -0.5, 'XZY', limbDials(1));
-const meshes = Object.values(parts).map(p => p.mesh);
+const classic = Object.fromEntries(Object.entries(parts).map(([id, part]) => [id, part.mesh]));
+const modelSelect = document.getElementById('model');
+const visorToggle = document.getElementById('visor');
+let cat;
+const meshes = [];
+
+// 관절과 외곽선은 그대로 두고 동일한 크기의 본체와 장식만 교체한다.
+function applyModel() {
+  const isCat = modelSelect.value === 'cat';
+  visorToggle.parentElement.hidden = !isCat;
+  document.querySelector('.body').classList.toggle('cat', isCat);
+  if (isCat) {
+    cat ??= createWhiteCat();
+    cat.setVisor(visorToggle.checked);
+  }
+  const model = isCat ? cat.model : classic;
+  meshes.length = 0;
+  for (const part of Object.values(parts)) {
+    const mesh = model[part.id];
+    mesh.position.y = part.outline.position.y;
+    part.mesh.removeFromParent();
+    part.joint.add(mesh);
+    part.mesh = mesh;
+    mesh.traverseVisible(child => {
+      if (!child.isMesh) return;
+      child.userData.id = part.id;
+      child.castShadow = true;
+      meshes.push(child);
+    });
+  }
+  // 후광까지 들어오도록 시점의 방향과 사용자가 설정한 확대 비율을 유지한다.
+  const targetY = isCat ? 3.05 : 2.75;
+  const offset = camera.position.clone().sub(orbit.target).multiplyScalar(targetY / orbit.target.y);
+  orbit.target.y = targetY;
+  camera.position.copy(orbit.target).add(offset);
+  orbit.update();
+  poseChanged();
+}
+modelSelect.addEventListener('change', applyModel);
+visorToggle.addEventListener('change', applyModel);
 
 const pivotDot = new T.Mesh(new T.SphereGeometry(0.09, 20, 12),
   new T.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true }));
@@ -4746,7 +5099,7 @@ function poseChanged() {
   root.position.y = 0;
   root.updateMatrixWorld(true);
   const box = new T.Box3();
-  meshes.forEach(m => box.expandByObject(m, true));
+  for (const part of Object.values(parts)) box.expandByObject(part.mesh, true);
   root.position.y = -box.min.y;
   root.updateMatrixWorld(true);
   box.getCenter(shadow.position).setY(0);
@@ -4822,7 +5175,13 @@ function buildShapes(key, list, centerY) {
     g.strokeStyle = INK;
     draw(g);
     b.append(c);
-    b.addEventListener('click', () => { face[key] = i; mark(); drawFace(); render(); });
+    b.addEventListener('click', () => {
+      face[key] = i; mark(); drawFace();
+      if (modelSelect.value === 'cat' && visorToggle.checked) {
+        visorToggle.checked = false;
+        applyModel();
+      } else render();
+    });
     row.append(b);
   });
   mark();
@@ -4979,8 +5338,9 @@ canvas.addEventListener('webglcontextrestored', render); // 아이패드에서 �
 function resize() {
   const { clientWidth: w, clientHeight: h } = stage;
   renderer.setSize(w, h);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  // 낮은 화면에서는 상단 도구 아래에 후광이 보이도록 투영 중심을 내린다.
+  const shift = T.MathUtils.clamp(59 - h * .15, 0, h * .085);
+  camera.setViewOffset(w, h, 0, -shift, w, h);
   render();
 }
 camera.position.set(0, 2.75, 14 * Math.max(1, stage.clientHeight / stage.clientWidth));
@@ -4988,7 +5348,7 @@ orbit.update();
 new ResizeObserver(resize).observe(stage);
 resize();
 select('all');
-poseChanged();
+applyModel();
 </script>
 </body>
 </html>
